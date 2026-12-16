@@ -21,12 +21,54 @@ for (const path of installedPages) {
     await expect(page.locator("head meta[property='og:title']")).toHaveAttribute("content", /Imperium/);
     await page.evaluate(() => document.fonts.ready);
     await expect(page.getByRole("navigation", { name: "Primary" }).getByRole("link")).toHaveCount(4);
+    await expect(page.locator('a[href="/pricing"], a[href="/pricing/"]')).toHaveCount(0);
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
     expect(errors).toEqual([]);
     if (process.env.CAPTURE_SCREENSHOTS) await page.screenshot({ path: info.outputPath("page.jpg"), fullPage: true });
   });
 }
+
+test("pricing opens directly with two plans and stays out of the sitemap", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const response = await page.goto("/pricing");
+  expect(response?.status()).toBe(200);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1, name: "Pricing" })).toBeVisible();
+  const software = main.getByRole("region", { name: "Software", exact: true });
+  const retainer = main.getByRole("region", { name: "Retainer" });
+  await expect(main.locator(".pricing-offers").getByRole("region")).toHaveCount(2);
+  await expect(software.getByText("$200", { exact: true })).toBeVisible();
+  await expect(retainer.getByText("$1,500", { exact: true })).toBeVisible();
+  await expect(software.getByRole("listitem")).toHaveText(["Full access to Imperium", "Workflows with approvals", "Specialized agents"]);
+  await expect(retainer.getByRole("listitem")).toHaveText(["Organizational mapping and build plans", "Ongoing implementation support"]);
+  await expect(retainer).toContainText("Includes Imperium Software");
+  const softwareBottom = await software.evaluate((element) => element.getBoundingClientRect().bottom);
+  const retainerTop = await retainer.evaluate((element) => element.getBoundingClientRect().top);
+  expect(retainerTop).toBeGreaterThan(softwareBottom);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /\bnoindex\b/);
+  await expect(main.getByText("Compare plans", { exact: true })).toHaveCount(0);
+  const stories = main.getByRole("region", { name: "How it works" });
+  await expect(stories.getByRole("heading", { level: 3 })).toHaveText([
+    "Take a project from plan to action.",
+    "Design how your organization works.",
+    "What that looks like during a launch",
+  ]);
+  const storiesTop = await stories.evaluate((element) => element.getBoundingClientRect().top);
+  const retainerBottom = await retainer.evaluate((element) => element.getBoundingClientRect().bottom);
+  expect(storiesTop).toBeGreaterThan(retainerBottom);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const softwarePosition = await software.evaluate((element) => element.getBoundingClientRect().toJSON());
+  const retainerPosition = await retainer.evaluate((element) => element.getBoundingClientRect().toJSON());
+  expect(retainerPosition.top).toBe(softwarePosition.top);
+  expect(retainerPosition.left).toBeGreaterThan(softwarePosition.left);
+  const sitemap = await request.get("/sitemap.xml");
+  expect(sitemap.ok()).toBe(true);
+  expect(await sitemap.text()).not.toContain("/pricing");
+});
 
 test("links connect the homepage, research index, articles, and related work", async ({ page }) => {
   await page.goto("/");
